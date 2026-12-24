@@ -44,3 +44,9 @@ position; notes above B5 move to 3rd, 5th and higher positions.
 - Repeats are not followed: playback goes straight through.
 - Only the first tempo marking is used.
 - Grace notes are drawn but not fingered or played.
+
+## Acknowledgements
+
+The upright violin with finger tapes, the lit string and the moving note highlight are inspired by
+[Jingle Bells play along (beginner violin)](https://www.youtube.com/watch?v=o4e_ESm4Vmc) by
+[Judith Teaches Violin](https://www.youtube.com/@judithteachesviolin).
