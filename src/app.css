@@ -1,0 +1,40 @@
+/* The five colours of "JMU CS.clr". Everything on screen is one of these, or a mix of two. */
+:root {
+  --slate: #333333;
+  --ice: #8ee4d7;
+  --purple: #450084;
+  --teal: #00a7a7;
+  --gold: #f4efe1;
+  --rule: color-mix(in srgb, var(--slate) 45%, var(--gold));
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--gold);
+  color: var(--slate);
+  font: 400 1rem/1.45 'Atkinson Hyperlegible Next Variable', system-ui, sans-serif;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button,
+select,
+label {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 3px solid var(--teal);
+  outline-offset: 2px;
+}
