@@ -27,12 +27,19 @@ score directly. Web addresses only work if that site lets other sites read its f
 | Shift + ← → | Select notes to loop (or drag across the score) |
 | L | Loop on or off; with nothing selected, loops the current bar |
 | Esc | Clear the selection |
+| W | Wait for me: move on only when the microphone hears the right note |
 | ↑ ↓ | Tempo |
 | Home | Back to the start |
-| M, S, C | Metronome, sound, count-in |
+| M, S, C | Metronome, sound, count-in (before playing and before each loop) |
 | 4 | 4th finger in place of open strings |
 | − = | Score size |
 | O, ? | Open a score, show help |
+
+## Wait for me
+
+With this on, the score stays on each note until you play it, within 40 cents and in the right octave, and tells you if
+you are a bit high or low. Repeated notes need a new bow stroke. Rests and note lengths aren't checked, and either note
+of a double stop is enough. Loops go round without a count-in. Audio is analysed in the page and never recorded or sent.
 
 ## How fingerings are chosen
 

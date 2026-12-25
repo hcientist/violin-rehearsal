@@ -26,6 +26,8 @@ const EPS = 1e-6;
 export class Player {
   sound = true;
   metronome = false;
+  /** Count a bar before every repeat of a loop. */
+  countIn = true;
   private bpm = 80;
   private ctx?: AudioContext;
   private master?: GainNode;
@@ -93,13 +95,7 @@ export class Player {
     this.filledTo = 0;
     this.finished = false;
 
-    if (countIn) {
-      const bar = this.score.measures.findLast((m) => m.start <= from + EPS)!;
-      for (let i = 0; i < bar.beats; i++) {
-        this.queue.push({ at: i * bar.beat, kind: 'count', n: i + 1 });
-      }
-      this.filledTo = bar.beats * bar.beat;
-    }
+    if (countIn) this.addCount(from);
     this.fill(from);
     this.timer = setInterval(() => this.schedule(), TICK_MS);
     this.schedule();
@@ -141,10 +137,21 @@ export class Player {
     for (const n of this.score.events[index].notes) this.tone(midi(n.pitch), ctx.currentTime + 0.01, length);
   }
 
+  /** Adds one bar of counting, in the time signature found at `from`. */
+  private addCount(from: number) {
+    const bar = this.score.measures.findLast((m) => m.start <= from + EPS)!;
+    for (let i = 0; i < bar.beats; i++) {
+      this.queue.push({ at: this.filledTo + i * bar.beat, kind: 'count', n: i + 1 });
+    }
+    this.filledTo += bar.beats * bar.beat;
+  }
+
   /** Lays one pass of music, from `from` to the end of the region, onto the timeline. */
   private fill(from?: number) {
     const { start, end, loop } = this.opts.region();
     const begin = from ?? start;
+    // No `from` means the loop has come round again.
+    if (from === undefined && this.countIn) this.addCount(begin);
     const offset = this.filledTo - begin;
     const inside = (q: number) => q >= begin - EPS && q < end - EPS;
     const items: Item[] = [];

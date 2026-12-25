@@ -3,7 +3,8 @@
   import sample from '../examples/jb/jingle-bells-melody.musicxml?raw';
   import Fingerboard from './lib/Fingerboard.svelte';
   import ScoreView from './lib/ScoreView.svelte';
-  import { describe, fingerNotes, ordinal, pitchName, type Fingering } from './lib/fingering';
+  import { describe, fingerNotes, midi, ordinal, pitchName, type Fingering } from './lib/fingering';
+  import { Microphone, NoteGate, TOLERANCE, type Heard } from './lib/listen';
   import { loadFile, loadUrl } from './lib/load';
   import { barAround, parseScore, span, type Score } from './lib/musicxml';
   import { Player } from './lib/player';
@@ -42,6 +43,12 @@
   let picker: HTMLInputElement;
   let player: Player;
   let playedFrom = 0;
+  let listening = $state(false);
+  let hearing = $state('');
+  let mic: Microphone | undefined;
+  let hearingUntil = 0;
+  let praiseUntil = 0;
+  const gate = new NoteGate();
 
   open(saved.source ?? sample, saved.partId, saved.bpm) || open(sample);
   const linked = new URLSearchParams(location.search).get('url');
@@ -78,7 +85,14 @@
   $effect(() => {
     document.title = `${score.title} · Violin Rehearsal`;
   });
-  onDestroy(() => player.stop());
+  $effect(() => {
+    void [score, current];
+    aim();
+  });
+  onDestroy(() => {
+    player.stop();
+    mic?.close();
+  });
 
   function open(xml: string, partId?: string, tempo?: number): boolean {
     let parsed: Score;
@@ -103,7 +117,11 @@
         return { ...span(parsed, loop ? range.from : 0, loop ? range.to : parsed.events.length - 1), loop: !!loop };
       },
       onEvent: (i) => (current = i),
-      onCount: (n) => (count = n),
+      onCount: (n) => {
+        count = n;
+        // While counting back into a loop, show its first note so the finger can get ready.
+        if (n !== null && looping && range) current = range.from;
+      },
       onEnd: () => {
         playing = false;
         current = playedFrom;
@@ -111,6 +129,7 @@
     });
     player.sound = sound;
     player.metronome = metronome;
+    player.countIn = countIn;
     player.setTempo(bpm);
     return true;
   }
@@ -142,6 +161,7 @@
       playing = false;
       return;
     }
+    stopListening();
     playedFrom = looping && range ? range.from : current;
     start(playedFrom, countIn);
   }
@@ -159,7 +179,8 @@
       start(index, false);
     } else {
       current = index;
-      player.preview(index);
+      // The microphone would hear the preview and take it for your playing.
+      if (!listening) player.preview(index);
     }
   }
   function step(by: number) {
@@ -170,6 +191,66 @@
       if (to < range.from) to = range.to;
     }
     seek(clamp(to, 0, score.events.length - 1));
+  }
+  const targets = () => score.events[current].notes.map((n) => midi(n.pitch));
+  function aim() {
+    gate.expect(targets());
+  }
+  async function toggleListening() {
+    if (listening) return stopListening();
+    if (playing) toggle();
+    error = '';
+    hearing = 'Starting the microphone…';
+    hearingUntil = 0;
+    listening = true;
+    aim();
+    const opened = (mic = new Microphone());
+    try {
+      await opened.open(hear, () => {
+        stopListening();
+        error = 'The microphone was disconnected.';
+      });
+    } catch (e) {
+      if (mic !== opened) return;
+      stopListening();
+      error = (e as Error).message;
+    }
+  }
+  function stopListening() {
+    mic?.close();
+    mic = undefined;
+    listening = false;
+  }
+  function hear(heard: Heard) {
+    if (help.open || opener.open) return;
+    if (gate.hear(heard)) {
+      const last = score.events.length - 1;
+      current = looping && range && current === range.to ? range.from : current === last ? 0 : current + 1;
+      // A one-note loop doesn't change `current`, so aim again by hand.
+      aim();
+      hearingUntil = 0;
+      praiseUntil = heard.time + 600;
+    }
+    if (heard.time < hearingUntil) return;
+    // The note just played may still be ringing; don't judge it against the next one.
+    const text = heard.time < praiseUntil && !gate.needsNewStroke ? 'That’s it' : comment(heard.pitch);
+    if (text === hearing) return;
+    hearing = text;
+    // Leave each message up long enough to read.
+    hearingUntil = heard.time + 350;
+  }
+  function comment(pitch: number | null): string {
+    if (pitch === null) return 'Listening…';
+    const wanted = targets();
+    const off = wanted.map((t) => pitch - t).sort((a, b) => Math.abs(a) - Math.abs(b))[0];
+    if (Math.abs(off) <= TOLERANCE) return gate.needsNewStroke ? 'Good. Now play it again' : 'That’s it';
+    if (Math.abs(off) < 0.8) {
+      const open = now.every((f) => f.finger === 0);
+      if (open) return off < 0 ? 'A bit low. Tune this string' : 'A bit high. Tune this string';
+      return off < 0 ? 'A bit low. Slide towards the bridge' : 'A bit high. Slide towards the scroll';
+    }
+    const heardName = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'B♭', 'B'][Math.round(pitch) % 12];
+    return `Hearing ${heardName}. Too ${off < 0 ? 'low' : 'high'}`;
   }
   function select(anchor: number, head: number) {
     selection = { anchor, head };
@@ -213,6 +294,10 @@
     metronome = !metronome;
     player.metronome = metronome;
   }
+  function toggleCountIn() {
+    countIn = !countIn;
+    player.countIn = countIn;
+  }
   const resize = (by: number) => (zoom = clamp(zoom + by, 30, 90));
 
   const KEYS: Record<string, () => void> = {
@@ -226,7 +311,8 @@
     Escape: clearLoop,
     m: toggleMetronome,
     s: toggleSound,
-    c: () => (countIn = !countIn),
+    c: toggleCountIn,
+    w: toggleListening,
     '4': () => (avoidOpen = !avoidOpen),
     o: () => opener.showModal(),
     '-': () => resize(-5),
@@ -292,6 +378,7 @@
       </p>
     </div>
   </div>
+  {#if listening}<p class="hearing">{hearing}</p>{/if}
   <div class="board"><Fingerboard {now} {next} {used} /></div>
 </aside>
 
@@ -371,10 +458,11 @@
     </label>
     <button onclick={() => tempo(5)} aria-label="Faster"><kbd>↑</kbd></button>
   </div>
+  <button aria-pressed={listening} onclick={toggleListening}>Wait for me <kbd>W</kbd></button>
   <button aria-pressed={looping} onclick={toggleLoop}>Loop <kbd>L</kbd></button>
   <button aria-pressed={metronome} onclick={toggleMetronome}>Metronome <kbd>M</kbd></button>
   <button aria-pressed={sound} onclick={toggleSound}>Sound <kbd>S</kbd></button>
-  <button aria-pressed={countIn} onclick={() => (countIn = !countIn)}>Count-in <kbd>C</kbd></button>
+  <button aria-pressed={countIn} onclick={toggleCountIn}>Count-in <kbd>C</kbd></button>
   <button aria-pressed={avoidOpen} onclick={() => (avoidOpen = !avoidOpen)}>4th finger <kbd>4</kbd></button>
 </footer>
 
@@ -425,9 +513,13 @@
     <dt><kbd>shift</kbd> <kbd>←</kbd> <kbd>→</kbd></dt><dd>Select notes to loop, or drag across the score</dd>
     <dt><kbd>L</kbd></dt><dd>Turn the loop on or off. With nothing selected, loops this bar.</dd>
     <dt><kbd>esc</kbd></dt><dd>Clear the selection</dd>
+    <dt><kbd>W</kbd></dt><dd>
+      Wait for me: listens through the microphone and moves on when you play the right note. Repeated notes need a new
+      bow stroke. Sound is checked on this device and never recorded or sent.
+    </dd>
     <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Faster or slower</dd>
     <dt><kbd>home</kbd></dt><dd>Back to the start</dd>
-    <dt><kbd>M</kbd> <kbd>S</kbd> <kbd>C</kbd></dt><dd>Metronome, sound, count-in</dd>
+    <dt><kbd>M</kbd> <kbd>S</kbd> <kbd>C</kbd></dt><dd>Metronome, sound, count-in (before playing and before each loop)</dd>
     <dt><kbd>4</kbd></dt><dd>Use 4th finger where an open string would do</dd>
     <dt><kbd>−</kbd> <kbd>=</kbd></dt><dd>Smaller or larger score</dd>
     <dt><kbd>O</kbd></dt><dd>Open a score</dd>
@@ -538,6 +630,15 @@
   .what {
     margin-top: 0.3rem;
     font-size: 1.1rem;
+  }
+  .hearing {
+    margin-top: 0.5rem;
+    padding: 0.35rem 0.7rem;
+    border-radius: 6px;
+    background: var(--ice);
+    color: var(--purple);
+    font-size: 1.15rem;
+    font-weight: 650;
   }
   .board {
     flex: 1;
@@ -700,6 +801,13 @@
   @media (max-width: 760px) {
     .layout {
       grid-template-columns: minmax(0, 1fr);
+    }
+    .hearing {
+      position: absolute;
+      left: 1rem;
+      bottom: 0.6rem;
+      margin: 0;
+      font-size: 1rem;
     }
     .stage {
       flex-direction: row;
